@@ -179,7 +179,7 @@ hr.rule { border: 0; border-top: 1px dashed var(--rule); margin: 2px 0; width: 1
 .sent b { color: var(--mint); font-family: var(--f-mono); }
 .say { width: 36px; height: 36px; border-radius: 50%; background: var(--mint-soft); color: var(--mint); font-size: 16px; }
 .play { width: 96px; height: 96px; border-radius: 50%; background: var(--mint-soft); color: var(--mint); font-size: 40px; }
-.wimg { width: 100%; max-height: 34vh; object-fit: contain; border-radius: 16px; background: var(--card); }
+.wimg { display: block; aspect-ratio: 3 / 2; width: min(100%, calc(30vh * 1.5)); height: auto; max-width: 100%; object-fit: cover; border-radius: 16px; background: var(--card); box-shadow: var(--shadow); flex: none; }   /* 6:4 landscape, 720x480 source */
 .story { background: var(--mint-soft); border-radius: 14px; padding: 12px 14px; font-size: 18px; font-weight: 600; line-height: 1.45; width: 100%; }
 .story b { color: var(--mint); margin-left: 6px; white-space: nowrap; }
 .story.dim { font-size: 15px; font-weight: 500; }
