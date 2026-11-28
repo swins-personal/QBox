@@ -355,7 +355,7 @@ const secLabel = s => SECNAME[s] || s;
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 let words = LS.get("wb3.words", []);
-let settings = { imgFolder: "1x2a3mCuTmTTmhWJsyv6SKXiYzUIUP_jz", start: today(), end: addDays(today(), 60), newPerDay: 15, reviewMax: 60, ...LS.get("wb3.settings", {}) };
+let settings = { imgFolder: "1R7UU5ynFZ-fhgI2m8a_uhcIsC9jyjC2A", start: today(), end: addDays(today(), 60), newPerDay: 15, reviewMax: 60, ...LS.get("wb3.settings", {}) };
 let dirty = LS.get("wb3.dirty", {});                 // id -> fields not yet written to the sheet
 let dict = null;
 let mcp = null, sample = null, ix = {}, writing = false, loaded = false;
