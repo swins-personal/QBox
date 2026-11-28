@@ -230,7 +230,7 @@ hr.rule { border: 0; border-top: 1px dashed var(--rule); margin: 2px 0; width: 1
 <div class="app">
   <header class="top">
     <div class="brand">Word <em>Box</em></div>
-    <div style="display:flex;gap:10px;align-items:center"><span class="sub" id="streak"></span><button class="dbbtn" id="planBtn">⚙︎ 목표설정</button><button class="dbbtn" id="dbBtn" aria-expanded="false">DB</button></div>
+    <div style="display:flex;gap:10px;align-items:center"><span class="sub" id="streak"></span><button class="dbbtn" id="refreshBtn" aria-label="시트와 그림 새로 불러오기">↻</button><button class="dbbtn" id="planBtn">⚙︎ 목표설정</button><button class="dbbtn" id="dbBtn" aria-expanded="false">DB</button></div>
   </header>
 
   <dialog class="sheet" id="planDlg" aria-labelledby="planTitle">
@@ -355,7 +355,7 @@ const secLabel = s => SECNAME[s] || s;
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 let words = LS.get("wb3.words", []);
-let settings = { start: today(), end: addDays(today(), 60), newPerDay: 15, reviewMax: 60, ...LS.get("wb3.settings", {}) };
+let settings = { imgFolder: "1x2a3mCuTmTTmhWJsyv6SKXiYzUIUP_jz", start: today(), end: addDays(today(), 60), newPerDay: 15, reviewMax: 60, ...LS.get("wb3.settings", {}) };
 let dirty = LS.get("wb3.dirty", {});                 // id -> fields not yet written to the sheet
 let dict = null;
 let mcp = null, sample = null, ix = {}, writing = false, loaded = false;
@@ -458,11 +458,11 @@ async function load() {
       const sr = valuesOf(await mcp.callTool(SERVER, "get_values", { spreadsheetId: SHEET_ID, range: `${SET_TAB}!A1:B20` }, { cache: false }));
       const get = k => String(sr.find(r => String(r[0]).trim() === k)?.[1] ?? "").trim();
       settings = { ...settings, start: normDate(get("시작일")) || settings.start, end: normDate(get("목표일")) || settings.end,
-        newPerDay: +get("하루 새 단어") || settings.newPerDay, reviewMax: +get("하루 복습 최대") || settings.reviewMax,
+        imgFolder: (get("그림 폴더").match(/[-\w]{25,}/) || [])[0] || settings.imgFolder, newPerDay: +get("하루 새 단어") || settings.newPerDay, reviewMax: +get("하루 복습 최대") || settings.reviewMax,
         minutes: +get("하루 공부 시간(분)") || settings.minutes || 30 };
       LS.set("wb3.settings", settings);
     } catch {}
-    render(); flush(); fillMissing();
+    render(); flush(); fillMissing(); listImages();
   } catch (e) {
     const [t, b] = errText(e);
     status(t + (words.length ? " 마지막으로 받은 목록을 보여줘요." : ""), b, load);
@@ -522,6 +522,60 @@ async function fillMissing() {      // ask Claude for picture, mnemonic and pron
     LS.set("wb3.dirty", dirty); LS.set("wb3.words", words); flush();
   } catch (e) { /* not_granted or rate_limited: cards fall back to text */ }
 }
+
+/* ---------- pictures in the Drive folder ---------- */
+const DRIVE = "Google Drive";
+let imgIndex = new Map(LS.get("wb3.imgIndex", [])), imgCache = new Map(), imgWait = new Map(), imgDb = null;
+async function listImages() {        // folder listing: "core-001_curriculum.webp" -> 단어ID core-001
+  if (!mcp || !settings.imgFolder) return;
+  try {
+    const map = new Map(); let token = "";
+    for (let page = 0; page < 10; page++) {
+      const r = (await mcp.callTool(DRIVE, "search_files", { query: `'${settings.imgFolder}' in parents and trashed = false`, pageSize: 200,
+        excludeContentSnippets: true, ...(token ? { pageToken: token } : {}) }, { cache: false })).payload || {};
+      const files = r.files || r.content?.files || [];
+      for (const f of files) { const m = String(f.title || f.name || "").match(/^(.+?)_/); if (m && /^image\//.test(f.mimeType || "image/")) map.set(m[1], f.id); }
+      token = r.nextPageToken || r.content?.nextPageToken || ""; if (!token || !files.length) break;
+    }
+    imgIndex = map; LS.set("wb3.imgIndex", [...map]); hydrateImages();
+  } catch (e) { if (["server_not_connected", "needs_reauth"].includes(e?.code)) status("그림을 보려면 claude.ai 설정 → 커넥터에서 Google Drive를 연결해 주세요."); }
+}
+function openImgDb() {
+  if (imgDb) return imgDb;
+  imgDb = new Promise(res => { try { const q = indexedDB.open("wordbox-img", 1); q.onupgradeneeded = () => q.result.createObjectStore("img");
+    q.onsuccess = () => res(q.result); q.onerror = () => res(null); } catch { res(null); } });
+  return imgDb;
+}
+const idb = async (mode, fn) => { const db = await openImgDb(); if (!db) return null;
+  return new Promise(res => { try { const t = db.transaction("img", mode), r = fn(t.objectStore("img")); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch { res(null); } }); };
+function b64Blob(b64, type) { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type }); }
+function blobFromResult(r) {        // accept the shapes a download can come back in
+  for (const c of r?.content || []) {
+    if (c.type === "image" && c.data) return b64Blob(c.data, c.mimeType || "image/webp");
+    if (c.type === "resource" && c.resource?.blob) return b64Blob(c.resource.blob, c.resource.mimeType || "image/webp");
+  }
+  const p = r?.payload; const b = p?.base64Content || p?.content || p?.data;
+  if (typeof b === "string" && /^[A-Za-z0-9+/=\s]{100,}$/.test(b)) return b64Blob(b.replace(/\s/g, ""), p.mimeType || "image/webp");
+  return null;
+}
+function loadImage(id) {
+  if (imgCache.has(id)) return Promise.resolve(imgCache.get(id));
+  if (imgWait.has(id)) return imgWait.get(id);
+  const job = (async () => {
+    let blob = await idb("readonly", st => st.get(id));
+    if (!blob && mcp) { try { blob = blobFromResult(await mcp.callTool(DRIVE, "download_file_content", { fileId: id }, { cache: false })); if (blob) idb("readwrite", st => st.put(blob, id)); } catch {} }
+    const url = blob ? URL.createObjectURL(blob) : ""; imgCache.set(id, url); imgWait.delete(id); return url;
+  })();
+  imgWait.set(id, job); return job;
+}
+function hydrateImages() {          // fill every picture slot on screen, then warm the next cards
+  document.querySelectorAll("img[data-drive]:not([src])").forEach(el => loadImage(el.dataset.drive).then(u => { if (u) el.src = u; else el.remove(); }));
+  if (S?.steps) for (const st of S.steps.slice(S.i + 1, S.i + 4)) { const id = driveIdOf(st.w); if (id) loadImage(id); }
+}
+$("#refreshBtn").onclick = async () => {
+  const b = $("#refreshBtn"); b.disabled = true; b.textContent = "…";
+  await flush(); await load(); await listImages(); b.disabled = false; b.textContent = "↻"; toast("시트와 그림을 새로 불러왔어요");
+};
 
 async function saveSettings(pairs) {   // [[항목, 값], ...] -> 앱설정 tab, adding missing rows at the end
   if (!mcp) { toast("시트에 연결되지 않아 이 기기에만 저장했어요"); return; }
@@ -666,6 +720,7 @@ function frame(prompt, answer, passable = false) {
   $("#sPrompt").innerHTML = prompt; $("#sAnswer").innerHTML = answer; $("#sSheet").hidden = true;
   $("#sPrompt").classList.remove("shake"); updateTop();
   $("#sPass").hidden = !passable;
+  hydrateImages();
 }
 // pass: skip without answering; counted separately (pass rate) and the word comes back tomorrow
 function passStep() {
@@ -684,8 +739,10 @@ function updateTop() {
 const cueOf = w => { const m = String(w.mnem || ""); const i = m.lastIndexOf("→"); return (i > 0 ? m.slice(0, i) : m).trim(); };
 const mnemHtml = w => { const m = String(w.mnem || ""); const i = m.lastIndexOf("→");
   return i > 0 ? `<div class="story">${esc(m.slice(0, i).trim())}<b>→ ${esc(m.slice(i + 1).trim())}</b></div>` : m ? `<div class="story">${esc(m)}</div>` : ""; };
-const imgSrc = w => { const u = String(w.img || "").trim(); return /^(\/_blob\/|https:\/\/)/.test(u) ? u : ""; };
-const imgHtml = (w, cls = "wimg") => imgSrc(w) ? `<img class="${cls}" src="${esc(imgSrc(w))}" alt="${esc(w.word)} 그림">` : "";
+const driveIdOf = w => { const m = String(w.img || "").match(/(?:\/d\/|id=)([-\w]{25,})/) || String(w.img || "").match(/^([-\w]{25,})$/);
+  return m ? m[1] : imgIndex.get(w.id) || ""; };
+const imgHtml = (w, cls = "wimg") => { const id = driveIdOf(w); if (!id) return "";
+  const url = imgCache.get(id); return `<img class="${cls}" data-drive="${esc(id)}" ${url ? `src="${url}"` : ""} alt="${esc(w.word)} 그림">`; };
 const shortKo = ko => String(ko || "").split(/[;,]/)[0].trim();
 const tag = (w, st) => `<div class="qtag">${esc(st.phase || "")}${introduced(w) && !st.phase?.startsWith("새") ? ` · 인지 ${w.score}` : ""}</div>`;
 const sayBtn = w => canSpeak ? `<button class="say" data-say="${esc(w.word)}" aria-label="발음 듣기">🔊</button>` : "";
