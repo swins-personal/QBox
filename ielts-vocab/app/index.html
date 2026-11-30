@@ -542,7 +542,10 @@ async function listImages() {        // folder listing: "core-001_curriculum.web
       const r = (await mcp.callTool(DRIVE, "search_files", { query: `'${settings.imgFolder}' in ancestors and trashed = false and mimeType contains 'image/'`, pageSize: 200,
         excludeContentSnippets: true, ...(token ? { pageToken: token } : {}) }, { cache: false })).payload || {};
       const files = r.files || r.content?.files || [];
-      for (const f of files) { const m = String(f.title || f.name || "").match(/^(.+?)_/); if (m && /^image\//.test(f.mimeType || "image/")) map.set(m[1], f.id); }
+      for (const f of files) {   // "단어ID_단어.webp": matched by 단어ID first, by the word as a fallback
+        const m = String(f.title || f.name || "").match(/^(.+?)_(.+?)(\.[a-z0-9]+)?$/i); if (!m || !/^image\//.test(f.mimeType || "image/")) continue;
+        map.set(m[1], f.id); map.set("w:" + m[2].replace(/_/g, " ").trim().toLowerCase(), f.id);
+      }
       token = r.nextPageToken || r.content?.nextPageToken || ""; if (!token || !files.length) break;
     }
     imgIndex = map; LS.set("wb3.imgIndex", [...map]); hydrateImages();
@@ -818,7 +821,7 @@ const cueOf = w => { const m = String(w.mnem || ""); const i = m.lastIndexOf("�
 const mnemHtml = w => { const m = String(w.mnem || ""); const i = m.lastIndexOf("→");
   return i > 0 ? `<div class="story">${esc(m.slice(0, i).trim())}<b>→ ${esc(m.slice(i + 1).trim())}</b></div>` : m ? `<div class="story">${esc(m)}</div>` : ""; };
 const driveIdOf = w => { const m = String(w.img || "").match(/(?:\/d\/|id=)([-\w]{25,})/) || String(w.img || "").match(/^([-\w]{25,})$/);
-  return m ? m[1] : imgIndex.get(w.id) || ""; };
+  return m ? m[1] : imgIndex.get(w.id) || imgIndex.get("w:" + String(w.word).trim().toLowerCase()) || ""; };
 const imgHtml = (w, cls = "wimg") => { const id = driveIdOf(w); if (!id) return "";
   const url = imgCache.get(id); return `<img class="${cls}" data-drive="${esc(id)}" ${url ? `src="${url}"` : ""} alt="${esc(w.word)} 그림">`; };
 const shortKo = ko => String(ko || "").split(/[;,]/)[0].trim();
