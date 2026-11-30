@@ -174,12 +174,14 @@ hr.rule { border: 0; border-top: 1px dashed var(--rule); margin: 2px 0; width: 1
 .ko1 { font-size: 20px; font-weight: 700; }
 .ask { font-size: 13.5px; color: var(--muted); }
 .ex1 { font-family: var(--f-word); font-style: normal; font-size: 15.5px; line-height: 1.4; color: var(--ink); text-align: left; width: 100%; }
+.ex1 b, .exb b { color: var(--mint); font-weight: 800; }
 .ex1 span { display: block; font-family: var(--f-body); font-style: normal; font-size: 13px; color: var(--muted); }
 .sent { font-family: var(--f-word); font-size: 20px; line-height: 1.45; padding: 0 4px; }
 .sent b { color: var(--mint); font-family: var(--f-mono); }
 .say { width: 36px; height: 36px; border-radius: 50%; background: var(--mint-soft); color: var(--mint); font-size: 16px; }
 .play { width: 96px; height: 96px; border-radius: 50%; background: var(--mint-soft); color: var(--mint); font-size: 40px; }
 .wimg { display: block; aspect-ratio: 3 / 2; width: min(100%, calc(30vh * 1.5)); height: auto; max-width: 100%; object-fit: cover; border-radius: 16px; background: var(--card); box-shadow: var(--shadow); flex: none; }   /* 6:4 landscape, 720x480 source */
+.w1.phr { font-size: 26px; color: var(--mint); }
 .usebox { width: 100%; font: 500 17px var(--f-word); padding: 12px 14px; border-radius: 14px; border: 2px solid var(--rule); background: var(--card); color: var(--ink); resize: none; }
 .usebox:focus { border-color: var(--mint); outline: none; }
 .story { background: var(--mint-soft); border-radius: 14px; padding: 12px 14px; font-size: 18px; font-weight: 600; line-height: 1.45; width: 100%; }
@@ -292,6 +294,7 @@ hr.rule { border: 0; border-top: 1px dashed var(--rule); margin: 2px 0; width: 1
     <div class="modes">
       <button class="mode" data-mode="useW"><b>✍️ 문장 쓰기</b><span>단어로 Writing 문장 쓰고 첨삭 받기</span></button>
       <button class="mode" data-mode="useS"><b>🗣️ 문장 말하기</b><span>질문에 단어 넣어 답하고 첨삭 받기</span></button>
+      <button class="mode wide" data-mode="usePhr"><b>📌 핵심 구문 연습</b><span>구문 예문 보고 내 문장 쓰기·말하기 (번갈아)</span></button>
     </div>
     <p class="note" style="padding-top:6px">쓴 문장과 첨삭은 시트 <b>어휘연습</b> 탭에 쌓여요.</p>
     <p class="note" id="syncNote"></p>
@@ -346,7 +349,7 @@ let TAB_ID = null, sheetTitle = "";
 const SERVER = "Google Sheets";
 const COL = { id: "단어ID", word: "단어", ko: "뜻", syn: "유사어·관련어", forms: "변형·파생어", ex: "예문", exKo: "예문 해석",
   section: "영역", date: "학습일", raw: "손글씨 원문", score: "인지상태", memo: "수정·학습 메모", last: "마지막 복습일",
-  next: "다음 복습일", count: "복습 횟수", cat: "사진 분류", fn: ["Noun", "명사형"], fv: ["Verb", "동사형"], fa: ["Adjective", "형용사형"], fd: ["Adverb", "부사형"], past: ["과거형", "Past"], pp: ["과거분사", "Past participle"], folder: ["주제 (폴더명)", "폴더명"], emoji: "이미지", img: "그림", mnem: "연상", pron: "발음", deck: "단어장", topic: "주제" };
+  next: "다음 복습일", count: "복습 횟수", cat: "사진 분류", fn: ["Noun", "명사형"], fv: ["Verb", "동사형"], fa: ["Adjective", "형용사형"], fd: ["Adverb", "부사형"], past: ["과거형", "Past"], pp: ["과거분사", "Past participle"], folder: ["주제 (폴더명)", "폴더명"], kind: ["유형"], emoji: "이미지", img: "그림", mnem: "연상", pron: "발음", deck: "단어장", topic: "주제" };
 const INTERVAL = [1, 1, 1, 2, 2, 3, 4, 7, 10, 14, 30];   // days until next review, by 인지상태 0–10
 const MASTERED = 8;
 
@@ -385,10 +388,13 @@ const SKILLS = {   // IELTS skill -> exercise types, each checked by appliesTo b
   writing:   ["spell", "wcloze", "ko2word"],
   speaking:  ["speak"],
 };
-const appliesTo = (t, w) => ({
-  listen: canSpeak, dictate: canSpeak, cloze: !!blankEx(w), wcloze: !!blankEx(w), synonym: !!firstSyn(w),
-  pic2ko: !!w.mnem, word2pic: !!w.mnem,
-}[t] ?? true);
+const plain = w => /^[A-Za-z' -]+$/.test(w.word) && !/\b[A-Z]\b/.test(w.word) && w.word.length <= 24;
+const TYPED = ["spell", "dictate", "listen", "wcloze", "cloze"];   // need a plain word or phrase (no A/B slots, no Korean)
+const appliesTo = (t, w) => {
+  if (TYPED.includes(t) && !plain(w)) return false;
+  return ({ listen: canSpeak, dictate: canSpeak, cloze: !!blankEx(w), wcloze: !!blankEx(w), synonym: !!firstSyn(w),
+    pic2ko: !!w.mnem, word2pic: !!w.mnem })[t] ?? true;
+};
 const firstSyn = w => String(w.syn || "").split(/[;,]/).map(x => x.trim()).filter(x => x && x.toLowerCase() !== w.word.toLowerCase())[0] || "";
 function blankEx(w) {             // example sentence with the word (or its inflected form) replaced by a gap
   if (!w.ex) return null;
@@ -456,10 +462,15 @@ async function load() {
         ex: cell(row, "ex"), exKo: cell(row, "exKo"), section: cell(row, "section") || "기타", date: normDate(cell(row, "date")),
         raw: cell(row, "raw"), score: sc === "" || isNaN(+sc) ? "" : +sc, memo: cell(row, "memo"),
         last: normDate(cell(row, "last")), next: normDate(cell(row, "next")), count: +cell(row, "count") || 0,
-        fn: cell(row, "fn"), fv: cell(row, "fv"), fa: cell(row, "fa"), fd: cell(row, "fd"), past: cell(row, "past"), pp: cell(row, "pp"), folder: cell(row, "folder"),
+        fn: cell(row, "fn"), fv: cell(row, "fv"), fa: cell(row, "fa"), fd: cell(row, "fd"), past: cell(row, "past"), pp: cell(row, "pp"), folder: cell(row, "folder"), kind: cell(row, "kind"),
         emoji: cell(row, "emoji"), img: cell(row, "img"), mnem: cell(row, "mnem"), pron: cell(row, "pron"), deck,
         topic: cell(row, "topic") || cell(row, "cat"), level: +(String(cell(row, "memo")).match(/레벨 ?(\d)/)?.[1] || 0) || (deck === "핵심어휘" ? 2 : 0) };
-    }).filter(w => w.id && w.word);
+    }).filter(w => w.word);
+    // rows typed in with only 단어 and 뜻 get an ID written back, so pictures and progress can attach to them
+    const newIds = words.filter(w => !w.id);
+    for (const w of newIds) { w.id = "my-" + hashId(w.word); w.needsId = true; }
+    for (const w of words) if (!w.kind) w.kind = /\s/.test(w.word.trim()) ? "구문" : "단어";
+    if (newIds.length) writeIds(newIds);
     for (const d of Object.values(dirty)) { const w = words.find(x => x.id === d.id); if (w) Object.assign(w, d, { row: w.row }); }
     LS.set("wb3.words", words); loaded = true;
     try {
@@ -495,7 +506,7 @@ async function flush() {            // write changed words in one batch: 2 calls
       const row = rowOf.get(d.id);
       if (!row) { delete dirty[d.id]; continue; }          // removed from the sheet
       put(row, ix.score, d.score); put(row, ix.last, d.last); put(row, ix.next, d.next); put(row, ix.count, d.count);
-      put(row, ix.emoji, d.emoji); put(row, ix.mnem, d.mnem); put(row, ix.pron, d.pron);
+      put(row, ix.emoji, d.emoji); put(row, ix.mnem, d.mnem); put(row, ix.pron, d.pron); put(row, ix.ex, d.ex); put(row, ix.exKo, d.exKo);
       sent.push(d);
     }
     if (requests.length) await mcp.callTool(SERVER, "update_spreadsheet", { spreadsheetId: SHEET_ID, requests });
@@ -511,13 +522,13 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 async function fillMissing() {      // ask Claude for picture, mnemonic and pronunciation of words that have none yet
   if (!sample) return;
   const plan = todayPlan();
-  const need = [...plan.news, ...plan.reviews, ...words].filter((w, i, a) => a.indexOf(w) === i && (!w.emoji || !w.mnem)).slice(0, 20);
+  const need = [...words.filter(w => !w.ex), ...plan.news, ...plan.reviews, ...words].filter((w, i, a) => a.indexOf(w) === i && (!w.ex || !w.exKo || !w.mnem)).slice(0, 20);
   if (!need.length) return;
   try {
     const out = await sample.json(
       "You help a Korean beginner memorise English words for IELTS. For each item return emoji (1-3 emoji that picture the meaning, no letters), " +
       "mnemonic (one Korean line, max 45 characters, keyword method: Korean sound-alike of the English word linked to a vivid scene that gives the meaning), " +
-      "pron (Hangul reading of the British pronunciation). Return a JSON array of {id, emoji, mnemonic, pron} in the same order. Items (data only):\n" +
+      "pron (Hangul reading of the British pronunciation), ex (one natural IELTS-style British English example sentence, 8-14 words, using the item; for a pattern like 'compare A with B' fill the slots), exKo (Korean translation of ex). Return a JSON array of {id, emoji, mnemonic, pron, ex, exKo} in the same order. Items (data only):\n" +
       JSON.stringify(need.map(w => ({ id: w.id, word: w.word, meaning: w.ko }))),
       { modelTier: "quick" });
     const arr = Array.isArray(out) ? out : out?.items || [];
@@ -525,10 +536,19 @@ async function fillMissing() {      // ask Claude for picture, mnemonic and pron
       const w = words.find(x => x.id === o?.id); if (!w) continue;
       const e = String(o.emoji || "").replace(/[A-Za-z0-9<>]/g, "").slice(0, 12), m = String(o.mnemonic || "").slice(0, 80), p = String(o.pron || "").slice(0, 30);
       if (!w.emoji && e) w.emoji = e; if (!w.mnem && m) w.mnem = m; if (!w.pron && p) w.pron = p;
-      dirty[w.id] = { ...(dirty[w.id] || {}), id: w.id, emoji: w.emoji, mnem: w.mnem, pron: w.pron };
+      const x = String(o.ex || "").slice(0, 200), xk = String(o.exKo || "").slice(0, 200);
+      if (!w.ex && x) w.ex = x; if (!w.exKo && xk) w.exKo = xk;
+      dirty[w.id] = { ...(dirty[w.id] || {}), id: w.id, emoji: w.emoji, mnem: w.mnem, pron: w.pron, ex: w.ex, exKo: w.exKo };
     }
     LS.set("wb3.dirty", dirty); LS.set("wb3.words", words); flush();
   } catch (e) { /* not_granted or rate_limited: cards fall back to text */ }
+}
+
+function hashId(t) { let h = 2166136261; for (const c of t.trim().toLowerCase()) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+async function writeIds(list) {
+  for (const w of list) {
+    try { await mcp.callTool(SERVER, "update_values", { spreadsheetId: SHEET_ID, range: `${TAB}!${colLetter(ix.id)}${w.row}`, values: [[w.id]] }); delete w.needsId; } catch { break; }
+  }
 }
 
 /* ---------- pictures in the Drive folder ---------- */
@@ -712,9 +732,9 @@ function startToday() {
   S = { steps, i: 0, right: 0, tests: 0, combo: 0, best: 0, xp: 0, today: true, newIds: new Set(news.map(w => w.id)), known: 0 };
   openStudy(); step();
 }
-const MODE_NAME = { useW: "문장 쓰기", useS: "문장 말하기", picture: "연상 퀴즈", listening: "Listening", reading: "Reading", writing: "Writing", speaking: "Speaking" };
+const MODE_NAME = { useW: "문장 쓰기", useS: "문장 말하기", usePhr: "핵심 구문", picture: "연상 퀴즈", listening: "Listening", reading: "Reading", writing: "Writing", speaking: "Speaking" };
 function startFree(mode) {
-  if (mode === "useW" || mode === "useS") return startUse(mode);
+  if (mode === "useW" || mode === "useS" || mode === "usePhr") return startUse(mode);
   const types = SKILLS[mode] || [mode];
   const pool = words.filter(w => types.some(t => appliesTo(t, w)));
   const met = pool.filter(introduced), rest = pool.filter(w => !introduced(w));
@@ -730,21 +750,26 @@ const USE_TAB = "어휘연습";
 const PART1 = ["Tell me about your hometown.", "What do you do in your free time?", "Describe your daily routine.", "Talk about your job or studies.",
   "What did you do last weekend?", "Describe a place you like to visit.", "Talk about a recent change in your life.", "What are your plans for the future?"];
 function startUse(mode) {
-  // words whose meaning is known but whose use is not yet automatic come first
-  const met = words.filter(w => introduced(w) && w.ex);
-  const pool = met.length >= 5 ? met.sort((a, b) => Math.abs((a.score || 0) - 5) - Math.abs((b.score || 0) - 5)) : words.filter(w => w.ex);
-  const q = shuffle(pool.slice(0, 30)).slice(0, 5);
-  if (!q.length) { toast("연습할 단어가 없어요"); return; }
-  S = { steps: q.map(w => ({ t: mode, w, phase: MODE_NAME[mode], q: PART1[Math.random() * PART1.length | 0] })), i: 0, right: 0, tests: 0, combo: 0, best: 0, xp: 0 };
+  const phr = mode === "usePhr";
+  // phrases: least practised first; words: meaning known but use not yet automatic
+  let pool = phr ? words.filter(w => w.kind === "구문" && w.ex).sort((a, b) => (a.count || 0) - (b.count || 0))
+                 : words.filter(w => introduced(w) && w.ex).sort((a, b) => Math.abs((a.score || 0) - 5) - Math.abs((b.score || 0) - 5));
+  if (!phr && pool.length < 5) pool = words.filter(w => w.ex);
+  const q = shuffle(pool.slice(0, phr ? 12 : 30)).slice(0, phr ? 6 : 5);
+  if (!q.length) { toast(phr ? "예문이 있는 구문이 없어요" : "연습할 단어가 없어요"); return; }
+  S = { steps: q.map((w, k) => ({ t: phr ? (k % 2 ? "useS" : "useW") : mode, w, phase: MODE_NAME[mode], model: phr || w.kind === "구문", q: PART1[Math.random() * PART1.length | 0] })),
+    i: 0, right: 0, tests: 0, combo: 0, best: 0, xp: 0 };
   openStudy(); step();
 }
 function useStep(st) {
   const w = st.w, speak = st.t === "useS";
   const task = speak ? `<div class="sent" style="font-size:17px">Q. ${esc(st.q)}</div><div class="ask">이 질문에 <b>${esc(w.word)}</b>를 넣어 영어로 대답해 보세요</div>`
                      : `<div class="ask">이 단어를 넣어 IELTS Writing에 쓸 만한 문장을 하나 써 보세요</div>`;
-  frame(`${tag(w, st)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div><div class="ko1">${esc(w.ko)}</div>${task}
+  const model = st.model && w.ex ? `<div class="exb" style="text-align:left;width:100%"><span style="margin:0 0 2px">예문</span>${hlSentence(w, w.ex)}${w.exKo ? `<span>${esc(w.exKo)}</span>` : ""}</div>` : "";
+  frame(`${tag(w, st)}<div class="wline"><span class="w1 ${w.kind === "구문" ? "phr" : ""}">${esc(w.word)}</span>${sayBtn(w)}</div><div class="ko1">${esc(w.ko)}</div>${model}${task}
     <textarea id="useIn" class="usebox" rows="3" placeholder="${speak ? "말한 문장 (마이크가 안 되면 직접 적어 주세요)" : "영어 문장을 쓰세요"}" autocapitalize="sentences" spellcheck="false"></textarea>`,
-    `<div class="row2">${speak && dict ? `<button class="ghost" id="useMic">🎤 말하기</button>` : `<button class="ghost" id="useEx">예문 보기</button>`}<button class="go" id="useGo">첨삭 받기</button></div>`, true);
+    `<div class="row2">${speak && dict ? `<button class="ghost" id="useMic">🎤 말하기</button>` : model && canSpeak ? `<button class="ghost" id="useHear">🔊 예문 듣기</button>` : `<button class="ghost" id="useEx">예문 보기</button>`}<button class="go" id="useGo">첨삭 받기</button></div>`, true);
+  $("#useHear") && ($("#useHear").onclick = () => say(w.ex));
   const box = $("#useIn");
   if (!speak || !dict) box.focus();
   $("#useEx") && ($("#useEx").onclick = () => { $("#useEx").outerHTML = `<div class="exb" style="grid-column:1/-1">${esc(w.ex)}</div>`; });
@@ -776,8 +801,8 @@ function useStep(st) {
       fb?.corrected || "", fb?.better || "", fb?.tip_ko || "", ok === null ? "" : ok ? "O" : "X", fb?.band ?? ""]);
     $("#sSheet").className = "ssheet " + (ok === false ? "bad" : "good");
     $("#sSheet").innerHTML = fb ? `<div class="verdict">${ok ? "✓ 잘 썼어요" : "✎ 고쳐 볼까요"}${fb.band ? ` · 예상 밴드 ${esc(fb.band)}` : ""}</div>
-        ${fb.corrected && fb.corrected.trim() !== mine ? `<div class="exb"><span>고친 문장</span>${esc(fb.corrected)}</div>` : ""}
-        ${fb.better ? `<div class="exb"><span>더 자연스럽게</span><b style="font-weight:600;color:var(--ink)">${esc(fb.better)}</b></div>` : ""}
+        ${fb.corrected && fb.corrected.trim() !== mine ? `<div class="exb"><span>고친 문장</span>${hlSentence(w, fb.corrected)}</div>` : ""}
+        ${fb.better ? `<div class="exb"><span>더 자연스럽게</span>${hlSentence(w, fb.better)}</div>` : ""}
         ${fb.tip_ko ? `<div class="ask" style="text-align:left">${esc(fb.tip_ko)}</div>` : ""}<div class="hint2">탭하거나 ← 밀어서 다음</div>`
       : `<div class="verdict">예문과 비교해 보세요</div>${exBold(w)}<div class="hint2">첨삭은 Claude 사용을 허용하면 받을 수 있어요 · 탭해서 다음</div>`;
     $("#sSheet").hidden = false; if (fb?.better && canSpeak) say(fb.better);
@@ -864,9 +889,32 @@ function formsOf(w) {
   if (!out.length && w.forms) return `<div class="forms">${esc(w.forms)}</div>`;
   return out.length ? `<div class="forms">${out.map(([k, x]) => `<span><em>${k}</em> ${esc(x)}</span>`).join("")}</div>` : "";
 }
+const PLACEHOLDER = /^(a|b|sb|sth|someone|something|one's|doing|do|\+|~|…|\.\.\.)$|[가-힣]/;
+const BE = "(?:be|am|is|are|was|were|been|being)";
+function hlPhrase(w, text) {   // "compare A with B" in "The chart compares X with Y": compare.. and with in green
+  const toks = w.word.split(/\s+/).filter(t => !(t.length === 1 && /[A-Z]/.test(t)) && !PLACEHOLDER.test(t.toLowerCase()) || /^a$/.test(t));
+  const ranges = []; let from = 0;
+  for (const raw of toks) {
+    const t = raw.toLowerCase().replace(/[^a-z'\-]/g, ""); if (!t) continue;
+    const stem = t === "be" ? BE : t === "spend" ? "sp(?:end|ent)" : t.length > 4 ? t.replace(/(e|y)$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[\\w'-]*" : t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = new RegExp("\\b" + stem + "\\b", "i").exec(text.slice(from));
+    if (!m) continue;
+    ranges.push([from + m.index, from + m.index + m[0].length]); from += m.index + m[0].length;
+  }
+  if (!ranges.length) return esc(text);
+  for (let k = ranges.length - 1; k > 0; k--) if (/^[\s-]*$/.test(text.slice(ranges[k - 1][1], ranges[k][0]))) { ranges[k - 1][1] = ranges[k][1]; ranges.splice(k, 1); }
+  let out = "", at = 0;
+  for (const [a, b] of ranges) { out += esc(text.slice(at, a)) + "<b>" + esc(text.slice(a, b)) + "</b>"; at = b; }
+  return out + esc(text.slice(at));
+}
+function hlSentence(w, text) {
+  if (!text) return "";
+  if (w.kind === "구문") return hlPhrase(w, text);
+  const b = blankEx({ ...w, ex: text }); return b ? `${esc(b.before)}<b>${esc(b.gap)}</b>${esc(b.after)}` : esc(text);
+}
 function exBold(w) {   // example sentence with the word in bold
-  const b = blankEx(w); if (!w.ex) return "";
-  const en = b ? `${esc(b.before)}<b>${esc(b.gap)}</b>${esc(b.after)}` : esc(w.ex);
+  if (!w.ex) return "";
+  const en = hlSentence(w, w.ex);
   return `<div class="exb">${en}${w.exKo ? `<span>${esc(w.exKo)}</span>` : ""}</div>`;
 }
 // the card shown after every answer: translation (other language than the question), forms, example, Korean.
@@ -971,7 +1019,7 @@ function step() {
       frame(`${tag(w, st)}
         ${imgHtml(w)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div>${w.pron ? `<div class="pron">[${esc(w.pron)}]</div>` : ""}
         <div class="ko1">${esc(w.ko)}</div>${mnemHtml(w)}
-        ${w.ex ? `<div class="ex1">${esc(w.ex)}${w.exKo ? `<span>${esc(w.exKo)}</span>` : ""}</div>` : ""}`,
+        ${w.ex ? `<div class="ex1">${hlSentence(w, w.ex)}${w.exKo ? `<span>${esc(w.exKo)}</span>` : ""}</div>` : ""}`,
         st.relearn ? `<button class="go wide" id="learnGo">다시 봤어요, 퀴즈로 →</button>` : `<div class="row2"><button class="ghost" id="known">이미 알아요 (확인 문제)</button><button class="go" id="learnGo">봤어요, 퀴즈로 확인 →</button></div>`);
       if (canSpeak) setTimeout(() => say(w.word), 200);
       setScore(w, introduced(w) ? w.score : 1);
