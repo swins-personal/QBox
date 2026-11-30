@@ -473,6 +473,7 @@ async function load() {
     if (newIds.length) writeIds(newIds);
     for (const d of Object.values(dirty)) { const w = words.find(x => x.id === d.id); if (w) Object.assign(w, d, { row: w.row }); }
     LS.set("wb3.words", words); loaded = true;
+    LS.set("wb3.meta", { ix, TAB_ID, sheetTitle, sheet: SHEET_ID, at: Date.now(), day: today() });
     try {
       const sr = valuesOf(await mcp.callTool(SERVER, "get_values", { spreadsheetId: SHEET_ID, range: `${SET_TAB}!A1:B20` }, { cache: false }));
       const get = k => String(sr.find(r => String(r[0]).trim() === k)?.[1] ?? "").trim();
@@ -633,6 +634,14 @@ async function boot() {
   if (!window.claude?.use) { status(words.length ? "지금은 시트에 연결할 수 없어 마지막으로 받은 목록을 보여줘요." : "claude.ai에서 이 페이지를 열어야 시트 단어를 불러올 수 있어요."); return; }
   [mcp, sample, dict] = await Promise.all([window.claude.use("mcp"), window.claude.use("sample"), window.claude.use("dictation")]);
   if (!mcp) { status(words.length ? "지금은 시트에 연결할 수 없어 마지막으로 받은 목록을 보여줘요." : "claude.ai에서 이 페이지를 열어야 시트 단어를 불러올 수 있어요."); return; }
+  // saved copy is reused all day (and for 3 hours at most); the full sheet is downloaded again only on a new day or with ↻
+  const meta = LS.get("wb3.meta", null);
+  if (words.length && meta && meta.sheet === SHEET_ID && meta.TAB_ID != null && meta.day === today() && Date.now() - meta.at < 3 * 3600e3) {
+    ix = meta.ix; TAB_ID = meta.TAB_ID; sheetTitle = meta.sheetTitle || ""; loaded = true;
+    render(); flush(); fillMissing();
+    $("#syncNote").textContent = `저장된 단어 ${words.length}개로 바로 시작 · 새 단어를 넣었으면 ↻`;
+    return;
+  }
   load();
 }
 
