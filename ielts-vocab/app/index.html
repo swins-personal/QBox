@@ -454,54 +454,115 @@ function status(text, btn, fn) {
 }
 const colLetter = i => { let s = ""; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = (i - 1 - m) / 26 | 0; } return s; };
 
+function parseRow(row, rowNum) {
+  const cell = k => ix[k] >= 0 ? String(row[ix[k]] ?? "").trim() : "";
+  const id = cell("id"), deck = cell("deck") || (id.startsWith("core-") ? "핵심어휘" : "내 단어"), sc = cell("score");
+  return { row: rowNum, id, word: cell("word"), ko: cell("ko"), syn: cell("syn"), forms: cell("forms"),
+    ex: cell("ex"), exKo: cell("exKo"), section: cell("section") || "기타", date: normDate(cell("date")),
+    raw: cell("raw"), score: sc === "" || isNaN(+sc) ? "" : +sc, memo: cell("memo"),
+    last: normDate(cell("last")), next: normDate(cell("next")), count: +cell("count") || 0,
+    fn: cell("fn"), fv: cell("fv"), fa: cell("fa"), fd: cell("fd"), past: cell("past"), pp: cell("pp"), folder: cell("folder"), kind: cell("kind"),
+    emoji: cell("emoji"), img: cell("img"), mnem: cell("mnem"), pron: cell("pron"), deck,
+    topic: cell("topic") || cell("cat"), level: +(String(cell("memo")).match(/레벨 ?(\d)/)?.[1] || 0) || (deck === "핵심어휘" ? 2 : 0) };
+}
+function indexHeader(H) {
+  ix = {};
+  for (const [k, name] of Object.entries(COL)) ix[k] = [].concat(name).map(n => H.indexOf(n)).find(i => i >= 0) ?? -1;
+  if (ix.id < 0 || ix.word < 0) throw { code: "tool_error", message: "단어ID/단어 열을 찾지 못했어요" };
+}
+function finishWords(header) {
+  words = words.filter(w => w.word);
+  // rows typed in with only 단어 and 뜻 get an ID written back, so pictures and progress can attach to them
+  const newIds = words.filter(w => !w.id);
+  for (const w of newIds) { w.id = "my-" + hashId(w.word); w.needsId = true; }
+  for (const w of words) if (!w.kind) w.kind = /\s/.test(w.word.trim()) ? "구문" : "단어";
+  if (newIds.length) writeIds(newIds);
+  for (const d of Object.values(dirty)) { const w = words.find(x => x.id === d.id); if (w) Object.assign(w, d, { row: w.row }); }
+  LS.set("wb3.words", words); loaded = true;
+  LS.set("wb3.meta", { ix, header, TAB_ID, sheetTitle, sheet: SHEET_ID, at: Date.now(), day: today() });
+}
+async function loadSettings() {
+  try {
+    const sr = valuesOf(await mcp.callTool(SERVER, "get_values", { spreadsheetId: SHEET_ID, range: `${SET_TAB}!A1:B20` }, { cache: false }));
+    const get = k => String(sr.find(r => String(r[0]).trim() === k)?.[1] ?? "").trim();
+    settings = { ...settings, start: normDate(get("시작일")) || settings.start, end: normDate(get("목표일")) || settings.end,
+      imgFolder: (get("그림 폴더").match(/[-\w]{25,}/) || [])[0] || settings.imgFolder, newPerDay: +get("하루 새 단어") || settings.newPerDay, reviewMax: +get("하루 복습 최대") || settings.reviewMax,
+      minutes: +get("하루 공부 시간(분)") || settings.minutes || 30 };
+    LS.set("wb3.settings", settings);
+  } catch {}
+}
+
+// full download: first time on a device, after a column change, or with ↻
 async function load() {
   if (!mcp) return;
-  status(""); $("#syncNote").textContent = "시트에서 불러오는 중…";
+  status(""); $("#syncNote").textContent = words.length ? "시트 전체를 다시 받는 중…" : "처음 한 번만 단어 전체를 받아요 (잠시만요)…";
   try {
-    try {
-      const meta = (await mcp.callTool(SERVER, "get_spreadsheet", { spreadsheetId: SHEET_ID, fields: ["properties.title", "sheets.properties.sheetId", "sheets.properties.title"] }, { cache: false })).payload;
-      const m = meta?.content || meta || {};
-      sheetTitle = m.properties?.title || "";
-      TAB_ID = (m.sheets || []).find(x => x.properties?.title === TAB)?.properties?.sheetId ?? TAB_ID;
-    } catch {}
-    const r = await mcp.callTool(SERVER, "get_values", { spreadsheetId: SHEET_ID, range: `${TAB}!A1:AZ` }, { cache: false });
+    const [metaR, r] = await Promise.all([
+      mcp.callTool(SERVER, "get_spreadsheet", { spreadsheetId: SHEET_ID, fields: ["properties.title", "sheets.properties.sheetId", "sheets.properties.title"] }, { cache: false }).catch(() => null),
+      mcp.callTool(SERVER, "get_values", { spreadsheetId: SHEET_ID, range: `${TAB}!A1:AZ` }, { cache: false }),
+      loadSettings(),
+    ]);
+    const m = metaR?.payload?.content || metaR?.payload || {};
+    sheetTitle = m.properties?.title || sheetTitle;
+    TAB_ID = (m.sheets || []).find(x => x.properties?.title === TAB)?.properties?.sheetId ?? TAB_ID;
     const rows = valuesOf(r);
     if (!rows.length) throw { code: "tool_error", message: "빈 시트" };
-    const H = rows[0].map(h => String(h).trim()); ix = {};
-    for (const [k, name] of Object.entries(COL)) ix[k] = [].concat(name).map(n => H.indexOf(n)).find(i => i >= 0) ?? -1;
-    if (ix.id < 0 || ix.word < 0) throw { code: "tool_error", message: "단어ID/단어 열을 찾지 못했어요" };
-    const cell = (row, k) => ix[k] >= 0 ? String(row[ix[k]] ?? "").trim() : "";
-    words = rows.slice(1).map((row, i) => {
-      const id = cell(row, "id"), deck = cell(row, "deck") || (id.startsWith("core-") ? "핵심어휘" : "내 단어");
-      const sc = cell(row, "score");
-      return { row: i + 2, id, word: cell(row, "word"), ko: cell(row, "ko"), syn: cell(row, "syn"), forms: cell(row, "forms"),
-        ex: cell(row, "ex"), exKo: cell(row, "exKo"), section: cell(row, "section") || "기타", date: normDate(cell(row, "date")),
-        raw: cell(row, "raw"), score: sc === "" || isNaN(+sc) ? "" : +sc, memo: cell(row, "memo"),
-        last: normDate(cell(row, "last")), next: normDate(cell(row, "next")), count: +cell(row, "count") || 0,
-        fn: cell(row, "fn"), fv: cell(row, "fv"), fa: cell(row, "fa"), fd: cell(row, "fd"), past: cell(row, "past"), pp: cell(row, "pp"), folder: cell(row, "folder"), kind: cell(row, "kind"),
-        emoji: cell(row, "emoji"), img: cell(row, "img"), mnem: cell(row, "mnem"), pron: cell(row, "pron"), deck,
-        topic: cell(row, "topic") || cell(row, "cat"), level: +(String(cell(row, "memo")).match(/레벨 ?(\d)/)?.[1] || 0) || (deck === "핵심어휘" ? 2 : 0) };
-    }).filter(w => w.word);
-    // rows typed in with only 단어 and 뜻 get an ID written back, so pictures and progress can attach to them
-    const newIds = words.filter(w => !w.id);
-    for (const w of newIds) { w.id = "my-" + hashId(w.word); w.needsId = true; }
-    for (const w of words) if (!w.kind) w.kind = /\s/.test(w.word.trim()) ? "구문" : "단어";
-    if (newIds.length) writeIds(newIds);
-    for (const d of Object.values(dirty)) { const w = words.find(x => x.id === d.id); if (w) Object.assign(w, d, { row: w.row }); }
-    LS.set("wb3.words", words); loaded = true;
-    LS.set("wb3.meta", { ix, TAB_ID, sheetTitle, sheet: SHEET_ID, at: Date.now(), day: today() });
-    try {
-      const sr = valuesOf(await mcp.callTool(SERVER, "get_values", { spreadsheetId: SHEET_ID, range: `${SET_TAB}!A1:B20` }, { cache: false }));
-      const get = k => String(sr.find(r => String(r[0]).trim() === k)?.[1] ?? "").trim();
-      settings = { ...settings, start: normDate(get("시작일")) || settings.start, end: normDate(get("목표일")) || settings.end,
-        imgFolder: (get("그림 폴더").match(/[-\w]{25,}/) || [])[0] || settings.imgFolder, newPerDay: +get("하루 새 단어") || settings.newPerDay, reviewMax: +get("하루 복습 최대") || settings.reviewMax,
-        minutes: +get("하루 공부 시간(분)") || settings.minutes || 30 };
-      LS.set("wb3.settings", settings);
-    } catch {}
+    const H = rows[0].map(h => String(h).trim()); indexHeader(H);
+    words = rows.slice(1).map((row, i) => parseRow(row, i + 2));
+    finishWords(H);
     render(); flush(); fillMissing(); listImages();
+    $("#syncNote").textContent = `시트 단어 ${words.length}개 · 방금 전체를 받았어요`;
   } catch (e) {
     const [t, b] = errText(e);
     status(t + (words.length ? " 마지막으로 받은 목록을 보여줘요." : ""), b, load);
+    $("#syncNote").textContent = "";
+  }
+}
+
+// quick check on every open: header row + ID column + progress columns (a few dozen KB),
+// then only the rows that are new. Edits to existing rows' text come in with ↻ or on a column change.
+async function quickSync() {
+  const meta = LS.get("wb3.meta", null);
+  if (!mcp || !meta?.header || meta.sheet !== SHEET_ID || !words.length) return load();
+  ix = meta.ix; TAB_ID = meta.TAB_ID; sheetTitle = meta.sheetTitle || "";
+  $("#syncNote").textContent = "새 단어 확인 중…";
+  try {
+    const L = c => colLetter(c);
+    const p0 = Math.min(ix.score, ix.last, ix.next, ix.count), p1 = Math.max(ix.score, ix.last, ix.next, ix.count);
+    const [hR, idR, prR] = await Promise.all([
+      mcp.callTool(SERVER, "get_values", { spreadsheetId: SHEET_ID, range: `${TAB}!1:1` }, { cache: false }),
+      mcp.callTool(SERVER, "get_values", { spreadsheetId: SHEET_ID, range: `${TAB}!${L(ix.id)}1:${L(ix.id)}` }, { cache: false }),
+      p0 >= 0 ? mcp.callTool(SERVER, "get_values", { spreadsheetId: SHEET_ID, range: `${TAB}!${L(p0)}1:${L(p1)}` }, { cache: false }) : null,
+      loadSettings(),
+    ]);
+    const H = (valuesOf(hR)[0] || []).map(h => String(h).trim());
+    if (H.join("\u0001") !== (meta.header || []).join("\u0001")) return load();   // columns changed: full download
+    const ids = valuesOf(idR).map(r => String(r?.[0] ?? "").trim()), pr = prR ? valuesOf(prR) : [];
+    const byId = new Map(words.map(w => [w.id, w])), seen = new Set(), fresh = [];
+    for (let i = 1; i < ids.length; i++) {
+      const id = ids[i], w = id && byId.get(id);
+      if (!id) { fresh.push(i + 1); continue; }            // a row typed in without an ID
+      if (!w) { fresh.push(i + 1); continue; }
+      seen.add(id); w.row = i + 1;
+      if (!dirty[id]) {                                     // progress written on another device
+        const r = pr[i] || [], g = k => String(r[ix[k] - p0] ?? "").trim(), sc = g("score");
+        w.score = sc === "" || isNaN(+sc) ? "" : +sc; w.last = normDate(g("last")); w.next = normDate(g("next")); w.count = +g("count") || 0;
+      }
+    }
+    words = words.filter(w => seen.has(w.id) || dirty[w.id]);
+    // fetch new rows in contiguous blocks
+    const blocks = []; for (const r of fresh) { const last = blocks[blocks.length - 1]; if (last && r === last[1] + 1) last[1] = r; else blocks.push([r, r]); }
+    for (const [r0, r1] of blocks.slice(0, 20)) {
+      const rows = valuesOf(await mcp.callTool(SERVER, "get_values", { spreadsheetId: SHEET_ID, range: `${TAB}!A${r0}:AZ${r1}` }, { cache: false }));
+      rows.forEach((row, k) => words.push(parseRow(row, r0 + k)));
+    }
+    words.sort((a, b) => a.row - b.row);
+    finishWords(H);
+    render(); flush(); fillMissing(); listImages();
+    $("#syncNote").textContent = fresh.length ? `새 단어 ${fresh.length}개 추가 · 전체 ${words.length}개` : `단어 ${words.length}개 · 최신 상태`;
+  } catch (e) {
+    const [t, b] = errText(e);
+    status(t + " 저장된 목록으로 계속할 수 있어요.", b, quickSync);
     $("#syncNote").textContent = "";
   }
 }
@@ -571,8 +632,9 @@ async function writeIds(list) {
 /* ---------- pictures in the Drive folder ---------- */
 const DRIVE = "Google Drive";
 let imgIndex = new Map(LS.get("wb3.imgIndex", [])), imgCache = new Map(), imgWait = new Map(), imgDb = null;
-async function listImages() {        // folder listing: "core-001_curriculum.webp" -> 단어ID core-001
+async function listImages(force) {   // folder listing: "core-001_curriculum.webp" -> 단어ID core-001 (once a day, or with ↻)
   if (!mcp || !settings.imgFolder) return;
+  if (!force && LS.get("wb3.imgDay", "") === today() + settings.imgFolder) { hydrateImages(); return; }
   try {
     const map = new Map(); let token = "";
     for (let page = 0; page < 10; page++) {
@@ -585,7 +647,7 @@ async function listImages() {        // folder listing: "core-001_curriculum.web
       }
       token = r.nextPageToken || r.content?.nextPageToken || ""; if (!token || !files.length) break;
     }
-    imgIndex = map; LS.set("wb3.imgIndex", [...map]); hydrateImages();
+    imgIndex = map; LS.set("wb3.imgIndex", [...map]); LS.set("wb3.imgDay", today() + settings.imgFolder); hydrateImages();
   } catch (e) { if (["server_not_connected", "needs_reauth"].includes(e?.code)) status("그림을 보려면 claude.ai 설정 → 커넥터에서 Google Drive를 연결해 주세요."); }
 }
 function openImgDb() {
@@ -622,7 +684,7 @@ function hydrateImages() {          // fill every picture slot on screen, then w
 }
 $("#refreshBtn").onclick = async () => {
   const b = $("#refreshBtn"); b.disabled = true; b.textContent = "…";
-  await flush(); await load(); await listImages(); b.disabled = false; b.textContent = "↻"; toast("시트와 그림을 새로 불러왔어요");
+  await flush(); await load(); await listImages(true); b.disabled = false; b.textContent = "↻"; toast("시트와 그림을 새로 불러왔어요");
 };
 
 async function saveSettings(pairs) {   // [[항목, 값], ...] -> 앱설정 tab, adding missing rows at the end
@@ -650,15 +712,9 @@ async function boot() {
   if (!window.claude?.use) { status(words.length ? "지금은 시트에 연결할 수 없어 마지막으로 받은 목록을 보여줘요." : "claude.ai에서 이 페이지를 열어야 시트 단어를 불러올 수 있어요."); return; }
   [mcp, sample, dict] = await Promise.all([window.claude.use("mcp"), window.claude.use("sample"), window.claude.use("dictation")]);
   if (!mcp) { status(words.length ? "지금은 시트에 연결할 수 없어 마지막으로 받은 목록을 보여줘요." : "claude.ai에서 이 페이지를 열어야 시트 단어를 불러올 수 있어요."); return; }
-  // saved copy is reused all day (and for 3 hours at most); the full sheet is downloaded again only on a new day or with ↻
-  const meta = LS.get("wb3.meta", null);
-  if (words.length && meta && meta.sheet === SHEET_ID && meta.TAB_ID != null && meta.day === today() && Date.now() - meta.at < 3 * 3600e3) {
-    ix = meta.ix; TAB_ID = meta.TAB_ID; sheetTitle = meta.sheetTitle || ""; loaded = true;
-    render(); flush(); fillMissing();
-    $("#syncNote").textContent = `저장된 단어 ${words.length}개로 바로 시작 · 새 단어를 넣었으면 ↻`;
-    return;
-  }
-  load();
+  // the saved copy is on screen at once; a quick check brings in new words and other devices' progress
+  if (words.length) { render(); $("#syncNote").textContent = `저장된 단어 ${words.length}개로 시작 · 새 단어 확인 중…`; }
+  quickSync();
 }
 
 /* ---------- speech ---------- */
