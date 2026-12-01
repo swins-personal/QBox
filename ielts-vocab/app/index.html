@@ -416,7 +416,11 @@ function blankEx(w) {             // example sentence with the word (or its infl
   if (!w.ex) return null;
   const head = w.word.split(/\s+/)[0], stem = head.slice(0, Math.max(3, Math.min(head.length, head.length > 5 ? head.length - 2 : head.length)));
   const rx = w.word.includes(" ") ? new RegExp(w.word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") : new RegExp("\\b" + stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[\\w-]*", "i");
-  const m = w.ex.match(rx); if (!m) return null;
+  let m = w.ex.match(rx);
+  if (!m) for (const f of [w.past, w.pp].join("/").split(/[\/,;]/).map(x => x.trim()).filter(x => /^[A-Za-z'-]{2,}$/.test(x))) {   // irregular verbs: bound, brought…
+    m = w.ex.match(new RegExp("\\b" + f + "\\b", "i")); if (m) break;
+  }
+  if (!m) return null;
   return { before: w.ex.slice(0, m.index), gap: m[0], after: w.ex.slice(m.index + m[0].length) };
 }
 function newDoneToday() { const k = "wb3.new." + today(); return LS.get(k, 0); }
@@ -605,14 +609,16 @@ async function fillMissing() {      // ask Claude for picture, mnemonic and pron
   try {
     const out = await sample.json(
       "You help a Korean beginner memorise English words for IELTS. For each item return emoji (1-3 emoji that picture the meaning, no letters), " +
-      "mnemonic (one Korean line, max 45 characters, keyword method: Korean sound-alike of the English word linked to a vivid scene that gives the meaning), " +
+      "mnemonic (one Korean line, max 45 characters, keyword method: Korean sound-alike of the English word linked to a vivid scene that gives the meaning; it MUST end with ' → ' and the short Korean meaning, e.g. '어! 밴(van)을 던져 버렸다 → 버리다'), " +
       "pron (Hangul reading of the British pronunciation), ex (one natural IELTS-style British English example sentence, 8-14 words, using the item; for a pattern like 'compare A with B' fill the slots), exKo (Korean translation of ex). Return a JSON array of {id, emoji, mnemonic, pron, ex, exKo} in the same order. Items (data only):\n" +
       JSON.stringify(need.map(w => ({ id: w.id, word: w.word, meaning: w.ko }))),
       { modelTier: "quick" });
     const arr = Array.isArray(out) ? out : out?.items || [];
     for (const o of arr) {
       const w = words.find(x => x.id === o?.id); if (!w) continue;
-      const e = String(o.emoji || "").replace(/[A-Za-z0-9<>]/g, "").slice(0, 12), m = String(o.mnemonic || "").slice(0, 80), p = String(o.pron || "").slice(0, 30);
+      const e = String(o.emoji || "").replace(/[A-Za-z0-9<>]/g, "").slice(0, 12), p = String(o.pron || "").replace(/[^가-힣\s]/g, "").trim().slice(0, 30);
+      let m = String(o.mnemonic || "").trim().slice(0, 80);
+      if (m && !m.includes("→")) m += " → " + shortKo(w.ko);   // the quiz hides what follows the last arrow
       if (!w.emoji && e) w.emoji = e; if (!w.mnem && m) w.mnem = m; if (!w.pron && p) w.pron = p;
       const x = String(o.ex || "").slice(0, 200), xk = String(o.exKo || "").slice(0, 200);
       if (!w.ex && x) w.ex = x; if (!w.exKo && xk) w.exKo = xk;
