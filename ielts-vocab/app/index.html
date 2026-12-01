@@ -21,6 +21,7 @@
   --card: #17212a; --mint: #3fd39b; --mint-soft: #133528; --amber: #e6b04a; --red: #f07a8b; --red-soft: #3a1c23;
   --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 8px 24px rgb(0 0 0 / .25); color-scheme: dark }
 
+*, *::before, *::after { box-sizing: border-box; }
 html, body { height: 100%; }
 body { background: var(--paper); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.5;
   background-image: repeating-linear-gradient(to bottom, transparent 0 31px, var(--rule) 31px 32px); -webkit-tap-highlight-color: transparent; }
@@ -207,7 +208,12 @@ hr.rule { border: 0; border-top: 1px dashed var(--rule); margin: 2px 0; width: 1
 .key { width: 44px; height: 48px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow); font-family: var(--f-mono); font-size: 20px; }
 .key:disabled { opacity: .25; }
 .heard { font-family: var(--f-word); font-size: 20px; min-height: 1.4em; }
-.ssheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--card); border-radius: 22px 22px 0 0; box-shadow: 0 -8px 30px rgb(0 0 0 / .18);
+.study, .study * { -webkit-tap-highlight-color: transparent; }
+.study .sin { cursor: pointer; touch-action: pan-y; }
+.autobar { height: 4px; border-radius: 4px; background: var(--rule); overflow: hidden; }
+.autobar i { display: block; height: 100%; width: 100%; background: var(--mint); transform-origin: left; animation: autobar 1.1s linear forwards; }
+@keyframes autobar { from { transform: scaleX(1) } to { transform: scaleX(0) } }
+.ssheet { max-height: 78%; overflow-y: auto; position: absolute; left: 0; right: 0; bottom: 0; background: var(--card); border-radius: 22px 22px 0 0; box-shadow: 0 -8px 30px rgb(0 0 0 / .18);
   padding: 18px max(16px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 16px) max(16px, env(safe-area-inset-left, 0px)); display: grid; gap: 10px; border-top: 4px solid var(--red); }
 .ssheet[hidden] { display: none; }
 .quitask { position: absolute; inset: 0; background: color-mix(in srgb, var(--paper) 92%, transparent); display: grid; place-content: center; gap: 12px; padding: 24px; text-align: center; z-index: 3; }
@@ -228,13 +234,23 @@ hr.rule { border: 0; border-top: 1px dashed var(--rule); margin: 2px 0; width: 1
 .chips2 { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 .chips2 span { background: var(--card); border-radius: 999px; padding: 5px 10px; font-size: 13px; box-shadow: var(--shadow); }
 @media (prefers-reduced-motion: no-preference) { .shake { animation: shake .35s; } @keyframes shake { 25% { transform: translateX(-6px) } 75% { transform: translateX(6px) } } }
+/* tablets: question and answers sit together in the middle, larger type */
+@media (min-width: 700px) {
+  .app { max-width: 600px; }
+  .mode { padding: 18px; } .mode b { font-size: 17px; } .mode span { font-size: 14px; }
+  .sin { max-width: 640px; }
+  .sprompt { flex: 0 0 auto; margin-top: auto; gap: 12px; }
+  .sanswer { margin-top: 32px; margin-bottom: auto; }
+  .w1 { font-size: 44px; } .ko1 { font-size: 24px; } .story { font-size: 20px; } .ans { min-height: 76px; font-size: 18px; }
+  .ex1, .exb { font-size: 17px; } .key { width: 52px; height: 56px; font-size: 22px; }
+}
 @media (max-height: 700px) { .big { font-size: 52px; } .big.huge { font-size: 72px; } .w1 { font-size: 30px; } .ans { min-height: 56px; } .g4.pics .ans { min-height: 76px; } .play { width: 80px; height: 80px; } }
 </style>
 
 <div class="app">
   <header class="top">
     <div class="brand">Word <em>Box</em></div>
-    <div style="display:flex;gap:10px;align-items:center"><span class="sub" id="streak"></span><button class="dbbtn" id="refreshBtn" aria-label="시트와 그림 새로 불러오기">↻</button><button class="dbbtn" id="planBtn">⚙︎ 목표설정</button><button class="dbbtn" id="dbBtn" aria-expanded="false">DB</button></div>
+    <div style="display:flex;gap:10px;align-items:center"><span class="sub" id="streak"></span><button class="dbbtn" id="refreshBtn" aria-label="시트와 그림 새로 불러오기">↻</button><button class="dbbtn" id="planBtn" aria-label="목표설정">⚙︎ 목표</button><button class="dbbtn" id="dbBtn" aria-expanded="false">DB</button></div>
   </header>
 
   <dialog class="sheet" id="planDlg" aria-labelledby="planTitle">
@@ -651,6 +667,9 @@ function pickVoice() { try { const v = speechSynthesis.getVoices(); voice = v.fi
 try { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; } catch {}
 const canSpeak = "speechSynthesis" in window;
 function say(text) { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = voice?.lang || "en-GB"; if (voice) u.voice = voice; u.rate = .85; speechSynthesis.speak(u); } catch {} }
+let speechReady = false;
+document.addEventListener("pointerdown", () => { if (speechReady || !canSpeak) return; speechReady = true;
+  try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } catch {} }, true);
 const speakBtn = w => canSpeak ? `<button class="speak" data-say="${esc(w.word)}" aria-label="발음 듣기">♪</button>` : "";
 
 /* ---------- home ---------- */
@@ -936,7 +955,8 @@ function answerCard(st, ok, extra = "") {
                    : `<div class="sko">${esc(w.ko)}</div><div class="sword sm2">${esc(w.word)} ${sayBtn(w)}${w.pron ? `<span class="pron">[${esc(w.pron)}]</span>` : ""}</div>`;
   $("#sSheet").className = "ssheet " + (ok ? "good" : "bad");
   $("#sSheet").innerHTML = `<div class="verdict">${ok ? "✓ 정답" : "✗ 오답 · 끝에 다시 나와요"}</div>${main}${extra}${formsOf(w)}${exBold(w)}${!ok ? mnemHtml(w) : ""}
-    <div class="hint2">${ok ? "잠시 후 다음 문제로" : "탭하거나 ← 밀어서 다음"}</div>`;
+    <button class="go wide" id="sNext">${ok ? "다음 →" : "다음 문제 →"}</button>${ok ? `<div class="autobar"><i></i></div>` : ""}`;
+  $("#sNext").onclick = e => { e.stopPropagation(); if (S && !$("#sSheet").hidden) next(); };
   $("#sSheet").hidden = false;
   if (canSpeak) say(w.word);
 }
@@ -952,9 +972,12 @@ new MutationObserver(() => { if (!$("#sSheet").hidden) sheetAt = performance.now
   const view = $("#v-study"); let x0 = null;
   // the tap that opens the card must not also close it: ignore taps in the first moment after it opens
   const go = () => { if (!$("#sSheet").hidden && S && !S.attack && performance.now() - sheetAt > 350) next(); };
-  view.addEventListener("click", e => { if ($("#sSheet").hidden || e.target.closest("[data-say]")) return; if (e.target.closest("#sSheet, .sprompt, .sanswer, .smeta")) go(); });
-  view.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; }, { passive: true });
-  view.addEventListener("touchend", e => { if (x0 !== null && e.changedTouches[0].clientX - x0 < -50) go(); x0 = null; }, { passive: true });
+  view.addEventListener("click", e => { if ($("#sSheet").hidden || e.target.closest("[data-say], button, textarea, input")) return; go(); });
+  // swipe left: pointer events cover finger, pencil and trackpad on iPad as well as phones
+  let y0 = null;
+  view.addEventListener("pointerdown", e => { x0 = e.clientX; y0 = e.clientY; });
+  view.addEventListener("pointerup", e => { if (x0 !== null && e.clientX - x0 < -60 && Math.abs(e.clientY - y0) < 80) go(); x0 = null; });
+  view.addEventListener("pointercancel", () => { x0 = null; });
   document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === "ArrowRight" || e.key === " ") && !$("#v-study").hidden && !$("#sSheet").hidden) { e.preventDefault(); go(); } });
 })();
 function choose(st, opts, labelFn, cls) {
