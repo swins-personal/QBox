@@ -525,8 +525,10 @@ async function load() {
 
 // quick check on every open: header row + ID column + progress columns (a few dozen KB),
 // then only the rows that are new. Edits to existing rows' text come in with ↻ or on a column change.
+const DATA_REV = "2026-12-01-audit";   // bump when the sheet's text was corrected in bulk: every device downloads it once
 async function quickSync() {
   const meta = LS.get("wb3.meta", null);
+  if (LS.get("wb3.dataRev", "") !== DATA_REV) { LS.set("wb3.dataRev", DATA_REV); return load(); }
   if (!mcp || !meta?.header || meta.sheet !== SHEET_ID || !words.length) return load();
   ix = meta.ix; TAB_ID = meta.TAB_ID; sheetTitle = meta.sheetTitle || "";
   $("#syncNote").textContent = "새 단어 확인 중…";
