@@ -895,7 +895,7 @@ function useStep(st) {
         ${fb.better ? `<div class="exb"><span>더 자연스럽게</span>${hlSentence(w, fb.better)}</div>` : ""}
         ${fb.tip_ko ? `<div class="ask" style="text-align:left">${esc(fb.tip_ko)}</div>` : ""}<div class="hint2">탭하거나 ← 밀어서 다음</div>`
       : `<div class="verdict">예문과 비교해 보세요</div>${exBold(w)}<div class="hint2">첨삭은 Claude 사용을 허용하면 받을 수 있어요 · 탭해서 다음</div>`;
-    $("#sSheet").hidden = false; if (fb?.better && canSpeak) say(fb.better);
+    $("#sSheet").hidden = false;
   };
 }
 let useQueue = LS.get("wb3.useQueue", []);
@@ -1020,7 +1020,6 @@ function answerCard(st, ok, extra = "") {
     <button class="go wide" id="sNext">${ok ? "다음 →" : "다음 문제 →"}</button>${ok ? `<div class="autobar"><i></i></div>` : ""}`;
   $("#sNext").onclick = e => { e.stopPropagation(); if (S && !$("#sSheet").hidden) next(); };
   $("#sSheet").hidden = false;
-  if (canSpeak) say(w.word);
 }
 function correctFlow(st) {   // right: brief green card, then on to the next question by itself
   answerCard(st, true); const at = S.i;
@@ -1115,7 +1114,6 @@ function step() {
         <div class="ko1">${esc(w.ko)}</div>${mnemHtml(w)}
         ${w.ex ? `<div class="ex1">${hlSentence(w, w.ex)}${w.exKo ? `<span>${esc(w.exKo)}</span>` : ""}</div>` : ""}`,
         st.relearn ? `<button class="go wide" id="learnGo">다시 봤어요, 퀴즈로 →</button>` : `<div class="row2"><button class="ghost" id="known">이미 알아요 (확인 문제)</button><button class="go" id="learnGo">봤어요, 퀴즈로 확인 →</button></div>`);
-      if (canSpeak) setTimeout(() => say(w.word), 200);
       setScore(w, introduced(w) ? w.score : 1);
       $("#learnGo").onclick = next;
       // "already know it": self-reports are unreliable, so check with one question first; skip the word only if it is right
@@ -1125,17 +1123,14 @@ function step() {
     case "pic2ko":   // keyword story (+ word, sound) -> meaning
       frame(`${tag(w, st)}${imgHtml(w)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div>
         <div class="story">${esc(cueOf(w))}<b>→ ?</b></div><div class="ask">연상 이야기의 끝, 뜻은?</div>`, "", true);
-      if (canSpeak) setTimeout(() => say(w.word), 200);
       choose(st, optionsFor(w, "ko"), o => esc(shortKo(o.ko)));
       break;
     case "word2pic":  // word (+ sound) -> its keyword story
       frame(`${tag(w, st)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div><div class="ask">이 단어의 연상 이야기는?</div>`, "", true);
-      if (canSpeak) setTimeout(() => say(w.word), 200);
       choose(st, optionsFor(w, "mnem"), o => esc(cueOf(o)), "one");
       break;
     case "word2ko":
       frame(`${tag(w, st)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div>${w.pron ? `<div class="pron">[${esc(w.pron)}]</div>` : ""}<div class="ask">뜻은?</div>`, "", true);
-      if (canSpeak) setTimeout(() => say(w.word), 200);
       choose(st, optionsFor(w, "ko"), o => esc(shortKo(o.ko)));
       break;
     case "ko2word":
@@ -1143,8 +1138,7 @@ function step() {
       choose(st, optionsFor(w, "word"), o => esc(o.word));
       break;
     case "listen":
-      frame(`${tag(w, st)}<button class="play" data-say="${esc(w.word)}" aria-label="다시 듣기">▶</button><div class="ask">듣고 뜻을 고르세요</div>`, "", true);
-      setTimeout(() => say(w.word), 250);
+      frame(`${tag(w, st)}<button class="play" data-say="${esc(w.word)}" aria-label="다시 듣기">▶</button><div class="ask">▶를 눌러 듣고 뜻을 고르세요</div>`, "", true);
       choose(st, optionsFor(w, "ko"), o => esc(shortKo(o.ko)));
       break;
     case "cloze": {
@@ -1165,8 +1159,7 @@ function step() {
       break;
     }
     case "dictate":
-      tiles(st, w.word, `${tag(w, st)}<button class="play" data-say="${esc(w.word)}" aria-label="다시 듣기">▶</button><div class="ask">들리는 단어를 만드세요</div>`);
-      setTimeout(() => say(w.word), 250);
+      tiles(st, w.word, `${tag(w, st)}<button class="play" data-say="${esc(w.word)}" aria-label="다시 듣기">▶</button><div class="ask">▶를 눌러 듣고 단어를 만드세요</div>`);
       break;
     case "wcloze": {
       const b = blankEx(w);
