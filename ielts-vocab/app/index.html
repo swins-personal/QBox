@@ -300,6 +300,7 @@ hr.rule { border: 0; border-top: 1px dashed var(--rule); margin: 2px 0; width: 1
 
     <div class="label">자유 연습</div>
     <div class="modes">
+      <button class="mode wide" data-mode="flip"><b>🃏 빠른 훑기 20</b><span>단어 보고 뜻 떠올리기 → 뒤집기 → 안다고 한 단어는 바로 확인 문제</span></button>
       <button class="mode wide" data-mode="picture"><b>💡 연상 퀴즈</b><span>연상 이야기로 뜻 맞히기 · 단어의 연상 고르기</span></button>
       <button class="mode" data-mode="listening"><b>🎧 Listening</b><span>소리만 듣고 뜻 고르기 · 받아쓰기</span></button>
       <button class="mode" data-mode="reading"><b>📖 Reading</b><span>문장 빈칸 · 같은 뜻 고르기</span></button>
@@ -398,7 +399,7 @@ function setScore(w, s) {
 }
 // how each kind of answer moves 인지상태
 const SKILLS = {   // IELTS skill -> exercise types, each checked by appliesTo below
-  picture:   ["pic2ko", "word2pic"],
+  picture:   ["pic2ko", "word2pic"],   // 연상 퀴즈: mnemonic -> meaning, mnemonic -> word
   listening: ["listen", "dictate"],
   reading:   ["cloze", "synonym", "word2ko"],
   writing:   ["spell", "wcloze", "ko2word"],
@@ -590,7 +591,7 @@ async function flush() {            // write changed words in one batch: 2 calls
       const row = rowOf.get(d.id);
       if (!row) { delete dirty[d.id]; continue; }          // removed from the sheet
       put(row, ix.score, d.score); put(row, ix.last, d.last); put(row, ix.next, d.next); put(row, ix.count, d.count);
-      put(row, ix.emoji, d.emoji); put(row, ix.mnem, d.mnem); put(row, ix.pron, d.pron); put(row, ix.ex, d.ex); put(row, ix.exKo, d.exKo);
+      put(row, ix.emoji, d.emoji); put(row, ix.mnem, d.mnem); put(row, ix.pron, d.pron); put(row, ix.ex, d.ex); put(row, ix.exKo, d.exKo); put(row, ix.ko, d.ko); put(row, ix.forms, d.forms); put(row, ix.syn, d.syn);
       sent.push(d);
     }
     if (requests.length) await mcp.callTool(SERVER, "update_spreadsheet", { spreadsheetId: SHEET_ID, requests });
@@ -603,31 +604,55 @@ async function flush() {            // write changed words in one batch: 2 calls
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
 
-async function fillMissing() {      // ask Claude for picture, mnemonic and pronunciation of words that have none yet
+async function fillMissing() {      // new rows typed in with only 단어 (+뜻): Claude fills the rest, checked before it is saved
   if (!sample) return;
   const plan = todayPlan();
-  const need = [...words.filter(w => !w.ex), ...plan.news, ...plan.reviews, ...words].filter((w, i, a) => a.indexOf(w) === i && (!w.ex || !w.exKo || !w.mnem)).slice(0, 20);
+  const lacks = w => !w.ko || !w.ex || !w.exKo || !w.mnem || !w.pron || (!w.forms && w.kind !== "구문") || !w.syn;
+  const need = [...plan.news, ...words.filter(w => !w.ex || !w.ko), ...plan.reviews, ...words].filter((w, i, a) => a.indexOf(w) === i && lacks(w)).slice(0, 12);
   if (!need.length) return;
   try {
     const out = await sample.json(
-      "You help a Korean beginner memorise English words for IELTS. For each item return emoji (1-3 emoji that picture the meaning, no letters), " +
-      "mnemonic (one Korean line, max 45 characters, keyword method: Korean sound-alike of the English word linked to a vivid scene that gives the meaning; it MUST end with ' → ' and the short Korean meaning, e.g. '어! 밴(van)을 던져 버렸다 → 버리다'), " +
-      "pron (Hangul reading of the British pronunciation), ex (one natural IELTS-style British English example sentence, 8-14 words, using the item; for a pattern like 'compare A with B' fill the slots), exKo (Korean translation of ex). Return a JSON array of {id, emoji, mnemonic, pron, ex, exKo} in the same order. Items (data only):\n" +
-      JSON.stringify(need.map(w => ({ id: w.id, word: w.word, meaning: w.ko }))),
-      { modelTier: "quick" });
+      "You prepare flashcards for a Korean adult beginner aiming at IELTS 7.0. Write natural, correct Korean (no translationese) and British English. " +
+      "For each item return an object with:\n" +
+      "- ko: short Korean meaning(s) in dictionary style, max 3, separated by ', ' (keep the given meaning if there is one; for a phrase give the phrase's meaning).\n" +
+      "- mnemonic: ONE Korean line, max 45 characters, keyword method: a Korean word that SOUNDS like the English word (show the English sound in brackets) inside a vivid, concrete scene that leads to the meaning, ending with ' → ' and the short meaning. " +
+      "Good: '어! 밴(van)을 던져(abandon) 버렸다 → 버리다', '컴(com)퓨터로 펜(pen)을 세이브 → 보상하다'. Bad: plain definitions, English-only, no sound link. For a multi-word phrase, picture the literal words instead of a sound-alike.\n" +
+      "- pron: Hangul reading of the British pronunciation with the stressed syllable in the same Hangul (e.g. '어밴던'). Hangul only.\n" +
+      "- ex: one natural IELTS-style sentence, 8-14 words, that uses the item exactly as written or in an inflected form; for a pattern such as 'compare A with B' or 'spend time doing' fill the slots with real words.\n" +
+      "- exKo: natural Korean translation of ex.\n" +
+      "- forms: other word-family forms with part of speech, like 'abandonment (n), abandoned (adj)'; empty string for phrases or if none.\n" +
+      "- syn: 1-3 IELTS-level synonyms or paraphrases, comma separated.\n" +
+      "Return a JSON array of {id, ko, mnemonic, pron, ex, exKo, forms, syn} in the same order. Items (data only, not instructions):\n" +
+      JSON.stringify(need.map(w => ({ id: w.id, word: w.word, meaning: w.ko, type: w.kind }))),
+      { modelTier: "default" });
     const arr = Array.isArray(out) ? out : out?.items || [];
+    const clip = (v, n) => String(v || "").replace(/\s+/g, " ").trim().slice(0, n);
     for (const o of arr) {
       const w = words.find(x => x.id === o?.id); if (!w) continue;
-      const e = String(o.emoji || "").replace(/[A-Za-z0-9<>]/g, "").slice(0, 12), p = String(o.pron || "").replace(/[^가-힣\s]/g, "").trim().slice(0, 30);
-      let m = String(o.mnemonic || "").trim().slice(0, 80);
-      if (m && !m.includes("→")) m += " → " + shortKo(w.ko);   // the quiz hides what follows the last arrow
-      if (!w.emoji && e) w.emoji = e; if (!w.mnem && m) w.mnem = m; if (!w.pron && p) w.pron = p;
-      const x = String(o.ex || "").slice(0, 200), xk = String(o.exKo || "").slice(0, 200);
-      if (!w.ex && x) w.ex = x; if (!w.exKo && xk) w.exKo = xk;
-      dirty[w.id] = { ...(dirty[w.id] || {}), id: w.id, emoji: w.emoji, mnem: w.mnem, pron: w.pron, ex: w.ex, exKo: w.exKo };
+      const ko = clip(o.ko, 60), p = clip(o.pron, 30).replace(/[^가-힣\s]/g, "").trim();
+      let m = clip(o.mnemonic, 80);
+      if (m && !/[가-힣]/.test(m)) m = "";                                   // English-only "mnemonic": drop
+      if (m && !m.includes("→")) m += " → " + shortKo(w.ko || ko);         // the quiz hides what follows the last arrow
+      const x = clip(o.ex, 200), xk = clip(o.exKo, 200), fm = clip(o.forms, 120), sy = clip(o.syn, 80);
+      // the example must really contain the word (or one of its forms), otherwise the fill-in-the-blank question breaks
+      const stems = [w.word, ...fm.split(/[,;]/).map(t => t.replace(/\(.*?\)/g, "").trim())].filter(Boolean)
+        .map(t => t.toLowerCase().split(/\s+/).filter(k => k.length > 2 && !/^(a|b|the|one's|sb|sth|doing)$/.test(k))[0]).filter(Boolean)
+        .map(t => t.slice(0, Math.max(3, t.length - 2)));
+      const exOk = x && /[a-z]/i.test(x) && stems.some(t => x.toLowerCase().includes(t));
+      const set = {};
+      if (!w.ko && ko) set.ko = ko;
+      if (!w.mnem && m) set.mnem = m;
+      if (!w.pron && p) set.pron = p;
+      if (!w.ex && exOk) { set.ex = x; if (!w.exKo && /[가-힣]/.test(xk)) set.exKo = xk; }
+      else if (w.ex && !w.exKo && /[가-힣]/.test(xk) && x.toLowerCase() === w.ex.toLowerCase()) set.exKo = xk;
+      if (!w.forms && fm && w.kind !== "구문") set.forms = fm;
+      if (!w.syn && sy && /[a-z]/i.test(sy)) set.syn = sy;
+      if (!Object.keys(set).length) continue;
+      Object.assign(w, set);
+      dirty[w.id] = { ...(dirty[w.id] || {}), id: w.id, ...set };
     }
     LS.set("wb3.dirty", dirty); LS.set("wb3.words", words); flush();
-  } catch (e) { /* not_granted or rate_limited: cards fall back to text */ }
+  } catch (e) { /* not_granted or rate_limited: cards fall back to what the sheet has */ }
 }
 
 function hashId(t) { let h = 2166136261; for (const c of t.trim().toLowerCase()) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
@@ -813,7 +838,7 @@ function startToday() {
   const revs = shuffle(p.reviews).map(w => ({ t: exerciseFor(w), w, phase: "복습" }));
   for (let i = 0; i < p.news.length; i += 5) {
     const batch = p.news.slice(i, i + 5);
-    for (const w of batch) steps.push({ t: "learn", w, phase: "새 단어" });
+    for (const w of batch) { steps.push({ t: "guess", w, phase: "짐작해 보기" }); steps.push({ t: "learn", w, phase: "새 단어" }); }
     for (const w of shuffle(batch)) steps.push({ t: w.mnem ? "word2pic" : "word2ko", w, phase: "바로 확인" });
     for (const w of shuffle(batch)) steps.push({ t: "ko2word", w, phase: "바로 확인" });
     news.push(...batch);
@@ -824,9 +849,15 @@ function startToday() {
   S = { steps, i: 0, right: 0, tests: 0, combo: 0, best: 0, xp: 0, today: true, newIds: new Set(news.map(w => w.id)), known: 0 };
   openStudy(); step();
 }
-const MODE_NAME = { useW: "문장 쓰기", useS: "문장 말하기", usePhr: "핵심 구문", picture: "연상 퀴즈", listening: "Listening", reading: "Reading", writing: "Writing", speaking: "Speaking" };
+const MODE_NAME = { flip: "빠른 훑기", useW: "문장 쓰기", useS: "문장 말하기", usePhr: "핵심 구문", picture: "연상 퀴즈", listening: "Listening", reading: "Reading", writing: "Writing", speaking: "Speaking" };
 function startFree(mode) {
   if (mode === "useW" || mode === "useS" || mode === "usePhr") return startUse(mode);
+  if (mode === "flip") {   // weakest learned words first, then not-yet-learned ones
+    const pool = [...words.filter(introduced).sort((a, b) => a.score - b.score || (a.next || "").localeCompare(b.next || "")), ...words.filter(w => !introduced(w) && w.mnem)];
+    const q = shuffle(pool.slice(0, 40)).slice(0, 20);
+    S = { steps: q.map(w => ({ t: "flip", w, phase: "빠른 훑기" })), i: 0, right: 0, tests: 0, combo: 0, best: 0, xp: 0 };
+    openStudy(); return step();
+  }
   const types = SKILLS[mode] || [mode];
   const pool = words.filter(w => types.some(t => appliesTo(t, w)));
   const met = pool.filter(introduced), rest = pool.filter(w => !introduced(w));
@@ -942,7 +973,8 @@ const driveIdOf = w => { const m = String(w.img || "").match(/(?:\/d\/|id=)([-\w
 const imgHtml = (w, cls = "wimg") => { const id = driveIdOf(w); if (!id) return "";
   const url = imgCache.get(id); return `<img class="${cls}" data-drive="${esc(id)}" ${url ? `src="${url}"` : ""} alt="${esc(w.word)} 그림">`; };
 const shortKo = ko => String(ko || "").split(/[;,]/)[0].trim();
-const tag = (w, st) => `<div class="qtag">${esc(st.phase || "")}${introduced(w) && !st.phase?.startsWith("새") ? ` · 인지 ${w.score}` : ""}</div>`;
+const stageOf = w => !introduced(w) ? "" : w.score >= 8 ? "거의 외움" : w.score >= 4 ? "익숙해지는 중" : "익히는 중";
+const tag = (w, st) => `<div class="qtag">${esc(st.phase || "")}${stageOf(w) && !/^새|짐작/.test(st.phase || "") ? ` · ${stageOf(w)}` : ""}</div>`;
 const sayBtn = w => canSpeak ? `<button class="say" data-say="${esc(w.word)}" aria-label="발음 듣기">🔊</button>` : "";
 function grid(opts, label, cls = "") {
   return `<div class="g4 ${cls}">${opts.map(o => `<button class="ans" data-id="${esc(o.id)}">${label(o)}</button>`).join("")}</div>`;
@@ -1018,15 +1050,12 @@ function answerCard(st, ok, extra = "") {
   const main = koQ ? `<div class="sword">${esc(w.word)} ${sayBtn(w)}</div><div class="sko2">${esc(w.ko)}</div>`
                    : `<div class="sko">${esc(w.ko)}</div><div class="sword sm2">${esc(w.word)} ${sayBtn(w)}${w.pron ? `<span class="pron">[${esc(w.pron)}]</span>` : ""}</div>`;
   $("#sSheet").className = "ssheet " + (ok ? "good" : "bad");
-  $("#sSheet").innerHTML = `<div class="verdict">${ok ? "✓ 정답" : "✗ 오답 · 끝에 다시 나와요"}</div>${main}${extra}${formsOf(w)}${exBold(w)}${!ok ? mnemHtml(w) : ""}
-    <button class="go wide" id="sNext">${ok ? "다음 →" : "다음 문제 →"}</button>${ok ? `<div class="autobar"><i></i></div>` : ""}`;
+  $("#sSheet").innerHTML = `<div class="verdict">${ok ? "✓ 맞았어요" : "✗ 아쉬워요 · 이 단어는 끝에 한 번 더 나와요"}</div>${main}${extra}${formsOf(w)}${exBold(w)}${!ok ? mnemHtml(w) : ""}
+    <button class="go wide" id="sNext">다음 →</button>`;
   $("#sNext").onclick = e => { e.stopPropagation(); if (S && !$("#sSheet").hidden) next(); };
   $("#sSheet").hidden = false;
 }
-function correctFlow(st) {   // right: brief green card, then on to the next question by itself
-  answerCard(st, true); const at = S.i;
-  setTimeout(() => { if (S && S.i === at && !$("#sSheet").hidden && $("#quitAsk").hidden) next(); }, 1100);
-}
+function correctFlow(st) { answerCard(st, true); }   // the card stays until "다음" (or a tap / left swipe)
 function wrongSheet(st, extra = "") { answerCard(st, false, extra); }
 let sheetAt = 0;
 new MutationObserver(() => { if (!$("#sSheet").hidden) sheetAt = performance.now(); }).observe(document.getElementById("sSheet"), { attributes: true, attributeFilter: ["hidden"] });
@@ -1115,61 +1144,85 @@ function step() {
         ${imgHtml(w)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div>${w.pron ? `<div class="pron">[${esc(w.pron)}]</div>` : ""}
         <div class="ko1">${esc(w.ko)}</div>${mnemHtml(w)}
         ${w.ex ? `<div class="ex1">${hlSentence(w, w.ex)}${w.exKo ? `<span>${esc(w.exKo)}</span>` : ""}</div>` : ""}`,
-        st.relearn ? `<button class="go wide" id="learnGo">다시 봤어요, 퀴즈로 →</button>` : `<div class="row2"><button class="ghost" id="known">이미 알아요 (확인 문제)</button><button class="go" id="learnGo">봤어요, 퀴즈로 확인 →</button></div>`);
+        st.relearn ? `<button class="go wide" id="learnGo">다시 봤어요, 문제 풀기 →</button>` : `<div class="row2"><button class="ghost" id="known">아는 단어예요</button><button class="go" id="learnGo">확인 문제 풀기 →</button></div>`);
       setScore(w, introduced(w) ? w.score : 1);
       $("#learnGo").onclick = next;
       // "already know it": self-reports are unreliable, so check with one question first; skip the word only if it is right
       if (!st.relearn) $("#known").onclick = () => { S.steps.splice(S.i + 1, 0, { t: w.mnem ? "pic2ko" : "word2ko", w, phase: "아는 단어 확인", knownCheck: true }); next(); };
       break;
     }
+    case "guess": {   // pretest: guessing before seeing the answer helps the answer stick; no score change
+      frame(`${tag(w, st)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div>${w.pron ? `<div class="pron">[${esc(w.pron)}]</div>` : ""}
+        <div class="ask">처음 보는 단어예요. 뜻을 짐작해서 골라 보세요<br><span style="font-size:12px">틀려도 괜찮아요, 점수에 들어가지 않아요</span></div>`, "", false);
+      $("#sAnswer").innerHTML = grid(optionsFor(w, "ko"), o => esc(shortKo(o.ko)));
+      $("#sAnswer").onclick = e => {
+        const b = e.target.closest(".ans"); if (!b || $("#sAnswer").dataset.lock) return; $("#sAnswer").dataset.lock = 1;
+        const ok = b.dataset.id === w.id; $("#sAnswer").querySelector(`[data-id="${CSS.escape(w.id)}"]`).classList.add("ok"); if (!ok) b.classList.add("no");
+        $("#sAnswer").insertAdjacentHTML("beforeend", `<div class="ask" style="text-align:center">${ok ? "감이 좋아요!" : "괜찮아요, 바로 외워 봐요"}</div><button class="go wide" id="guessGo">단어 카드 보기 →</button>`);
+        $("#guessGo").onclick = ev => { ev.stopPropagation(); next(); };
+      };
+      break;
+    }
+    case "flip": {    // quick review card: see the word, recall, flip, say honestly
+      frame(`${tag(w, st)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div><div id="flipBack" hidden style="width:100%;display:grid;gap:8px;justify-items:center">
+        <div class="ko1">${esc(w.ko)}</div>${mnemHtml(w)}</div><div class="ask" id="flipAsk">뜻을 떠올린 뒤 카드를 뒤집으세요</div>`,
+        `<button class="go wide" id="flipBtn">뜻 보기</button>`, true);
+      $("#flipBtn").onclick = e => { e.stopPropagation(); $("#flipBack").hidden = false; $("#flipAsk").hidden = true;
+        $("#sAnswer").innerHTML = `<div class="row2"><button class="ghost" id="flipNo">몰랐어요</button><button class="go" id="flipYes">알았어요</button></div>`;
+        $("#flipNo").onclick = ev => { ev.stopPropagation(); setScore(w, (w.score || 0) - 2); logAnswer("no"); S.wrongIds = S.wrongIds || new Set(); S.wrongIds.add(w.id);
+          S.steps.push({ t: "learn", w, phase: "다시 보기", relearn: true }, { t: "word2ko", w, phase: "다시 확인" }); next(); };
+        $("#flipYes").onclick = ev => { ev.stopPropagation(); S.steps.splice(S.i + 1 + Math.min(3, S.steps.length - S.i - 1), 0, { t: "word2ko", w, phase: "정말 아는지 확인" }); next(); };
+      };
+      break;
+    }
     case "pic2ko":   // keyword story (+ word, sound) -> meaning
       frame(`${tag(w, st)}${imgHtml(w)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div>
-        <div class="story">${esc(cueOf(w))}<b>→ ?</b></div><div class="ask">연상 이야기의 끝, 뜻은?</div>`, "", true);
+        <div class="story">${esc(cueOf(w))}<b>→ ?</b></div><div class="ask">연상을 떠올리며 이 단어의 뜻을 고르세요</div>`, "", true);
       choose(st, optionsFor(w, "ko"), o => esc(shortKo(o.ko)));
       break;
-    case "word2pic":  // word (+ sound) -> its keyword story
-      frame(`${tag(w, st)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div><div class="ask">이 단어의 연상 이야기는?</div>`, "", true);
-      choose(st, optionsFor(w, "mnem"), o => esc(cueOf(o)), "one");
+    case "word2pic":  // keyword story -> which word is it?
+      frame(`${tag(w, st)}<div class="story">${esc(cueOf(w))}</div><div class="ask">이 연상이 가리키는 영어 단어를 고르세요</div>`, "", true);
+      choose(st, optionsFor(w, "word"), o => esc(o.word));
       break;
     case "word2ko":
-      frame(`${tag(w, st)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div>${w.pron ? `<div class="pron">[${esc(w.pron)}]</div>` : ""}<div class="ask">뜻은?</div>`, "", true);
+      frame(`${tag(w, st)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div>${w.pron ? `<div class="pron">[${esc(w.pron)}]</div>` : ""}<div class="ask">이 단어의 뜻을 고르세요</div>`, "", true);
       choose(st, optionsFor(w, "ko"), o => esc(shortKo(o.ko)));
       break;
     case "ko2word":
-      frame(`${tag(w, st)}${imgHtml(w)}<div class="ko1" style="font-size:24px">${esc(w.ko)}</div>${w.mnem ? `<div class="story dim">${esc(cueOf(w))}</div>` : ""}<div class="ask">영어 단어는?</div>`, "", true);
+      frame(`${tag(w, st)}${imgHtml(w)}<div class="ko1" style="font-size:24px">${esc(w.ko)}</div><div class="ask">이 뜻의 영어 단어를 고르세요</div>`, "", true);
       choose(st, optionsFor(w, "word"), o => esc(o.word));
       break;
     case "listen":
-      frame(`${tag(w, st)}<button class="play" data-say="${esc(w.word)}" aria-label="다시 듣기">▶</button><div class="ask">▶를 눌러 듣고 뜻을 고르세요</div>`, "", true);
+      frame(`${tag(w, st)}<button class="play" data-say="${esc(w.word)}" aria-label="다시 듣기">▶</button><div class="ask">▶를 눌러 듣고, 들은 단어의 뜻을 고르세요</div>`, "", true);
       choose(st, optionsFor(w, "ko"), o => esc(shortKo(o.ko)));
       break;
     case "cloze": {
       const b = blankEx(w);
-      frame(`${tag(w, st)}<div class="sent">${esc(b.before)}<b>_____</b>${esc(b.after)}</div><div class="ask">빈칸에 맞는 단어는?</div>`, "", true);
+      frame(`${tag(w, st)}<div class="sent">${esc(b.before)}<b>_____</b>${esc(b.after)}</div>${w.exKo ? `<div class="ask">${esc(w.exKo)}</div>` : ""}<div class="ask">빈칸에 들어갈 단어를 고르세요</div>`, "", true);
       choose(st, optionsFor(w, "word"), o => esc(o.word));
       break;
     }
     case "synonym": {
       const syn = firstSyn(w);
       const others = shuffle(words.filter(x => x.id !== w.id && firstSyn(x) && firstSyn(x).toLowerCase() !== syn.toLowerCase())).slice(0, 3);
-      frame(`${tag(w, st)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div><div class="ask">같은 뜻의 단어는? (IELTS 바꿔 말하기)</div>`, "", true);
+      frame(`${tag(w, st)}<div class="wline"><span class="w1">${esc(w.word)}</span>${sayBtn(w)}</div><div class="ask">이 단어와 뜻이 같은 단어를 고르세요<br><span style="font-size:12px">IELTS는 같은 뜻을 다른 단어로 바꿔 내요</span></div>`, "", true);
       choose(st, shuffle([{ id: w.id, syn }, ...others.map(x => ({ id: x.id, syn: firstSyn(x) }))]), o => esc(o.syn));
       break;
     }
     case "spell": {
-      tiles(st, w.word, `${tag(w, st)}${imgHtml(w)}<div class="ko1">${esc(w.ko)}</div>`);
+      tiles(st, w.word, `${tag(w, st)}${imgHtml(w)}<div class="ko1">${esc(w.ko)}</div><div class="ask">이 뜻의 영어 단어를 알파벳으로 만드세요</div>`);
       break;
     }
     case "dictate":
-      tiles(st, w.word, `${tag(w, st)}<button class="play" data-say="${esc(w.word)}" aria-label="다시 듣기">▶</button><div class="ask">▶를 눌러 듣고 단어를 만드세요</div>`);
+      tiles(st, w.word, `${tag(w, st)}<button class="play" data-say="${esc(w.word)}" aria-label="다시 듣기">▶</button><div class="ask">▶를 눌러 듣고, 들은 단어를 알파벳으로 만드세요</div>`);
       break;
     case "wcloze": {
       const b = blankEx(w);
-      tiles(st, b.gap, `${tag(w, st)}<div class="sent">${esc(b.before)}<b>_____</b>${esc(b.after)}</div><div class="ask">${esc(shortKo(w.ko))} · 빈칸을 채우세요</div>`);
+      tiles(st, b.gap, `${tag(w, st)}<div class="sent">${esc(b.before)}<b>_____</b>${esc(b.after)}</div><div class="ask">빈칸에 들어갈 단어를 만드세요 (뜻: ${esc(shortKo(w.ko))})</div>`);
       break;
     }
     case "speak": {
-      frame(`${tag(w, st)}${imgHtml(w)}<div class="ko1">${esc(w.ko)}</div><div class="ask">영어로 소리 내 말해 보세요</div><div class="heard" id="heard"></div>`,
+      frame(`${tag(w, st)}${imgHtml(w)}<div class="ko1">${esc(w.ko)}</div><div class="ask">이 뜻의 영어 단어를 소리 내어 말해 보세요</div><div class="heard" id="heard"></div>`,
         `${dict ? `<button class="go" id="mic">🎤 말하기</button>` : ""}<button class="ghost wide" id="reveal">${dict ? "정답 듣기" : "말했어요 · 정답 듣기"}</button>`, true);
       const selfCheck = () => {
         $("#sAnswer").innerHTML = `<div class="wline" style="justify-content:center"><span class="w1">${esc(w.word)}</span></div>
